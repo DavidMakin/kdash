@@ -1,12 +1,23 @@
 # kdash
 
+[![Release](https://img.shields.io/github/v/release/DavidMakin/kdash?style=flat&label=release)](https://github.com/DavidMakin/kdash/releases/latest)
+![Coded with AI](https://img.shields.io/badge/Coded_with-AI-8a2be2?style=flat)
+
 A terminal dashboard that shows how every Kubernetes cluster in your kubeconfig is doing, and what is wrong.
+
+<table><tr>
+<td align="center"><img src="docs/screenshots/dashboard.png" width="400" alt="Clusters, issues and events"><br><sub><b>Clusters, issues and events</b></sub></td>
+<td align="center"><img src="docs/screenshots/issue.png" width="400" alt="An opened issue with a search"><br><sub><b>An opened issue</b></sub></td>
+<td align="center"><img src="docs/screenshots/keys.png" width="400" alt="The key reference"><br><sub><b>Keys</b></sub></td>
+</tr></table>
 
 It only reads. See [What kdash asks the clusters](#what-kdash-asks-the-clusters).
 
 ## Install
 
 Needs Go 1.27 or newer. `kubectl` is needed to open an issue (describe, logs, events).
+
+Download a binary for Linux or macOS from the [latest release](https://github.com/DavidMakin/kdash/releases/latest), or build it:
 
 ```sh
 make install          # builds into ~/.local/bin
@@ -151,6 +162,16 @@ sofka, which are separate tools with their own permissions.
 
 ```sh
 make lint test
+```
+
+Pushing a tag such as `v0.1.0` runs the release workflow: it tests, builds the binaries and publishes them.
+
+The screenshots come from made-up clusters served by `docs/demo`. `make screenshots` regenerates them
+(needs `uv`). To try kdash against the same clusters:
+
+```sh
+go run ./docs/demo -kubeconfig /tmp/kdash-demo.yaml &
+KUBECONFIG=/tmp/kdash-demo.yaml kdash
 ```
 
 `kube.go` holds the health rules and the `kubectl` commands, `fetch.go` the API requests, `main.go` the state and

@@ -2,7 +2,7 @@ VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PREFIX  ?= $(HOME)/.local
 
-.PHONY: build install test lint release clean
+.PHONY: build install test lint release screenshots clean
 
 build:
 	go build -ldflags '$(LDFLAGS)' -o kdash .
@@ -24,6 +24,9 @@ release: lint test
 		CGO_ENABLED=0 GOOS=$${target%/*} GOARCH=$${target#*/} go build -ldflags '$(LDFLAGS)' -o $$out . || exit 1; \
 	done
 	@cd dist && sha256sum kdash-$(VERSION)-* > SHA256SUMS
+
+screenshots: build
+	uv run --with pyte --with pillow docs/demo/capture.py </dev/null
 
 clean:
 	rm -rf kdash dist

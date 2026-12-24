@@ -1,0 +1,71 @@
+name: Release
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The version stamped into the binaries is `git describe`, which is the tag here.
+      - name: Lint, test and build the binaries
+        run: make release
+
+      - name: Get previous tag
+        id: prevtag
+        run: |
+          PREV=$(git tag --sort=-version:refname | grep -v "^${GITHUB_REF_NAME}$" | head -1)
+          echo "tag=${PREV}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Changelog
+        id: changelog
+        env:
+          PREV: ${{ steps.prevtag.outputs.tag }}
+        run: |
+          RANGE="${PREV:+${PREV}..}${GITHUB_REF_NAME}"
+          git log "${RANGE}" --pretty=format:"%s" --no-merges > /tmp/commits.txt || true
+
+          FEATURES=$(grep "^feat" /tmp/commits.txt | sed "s/^/- /" || true)
+          FIXES=$(grep "^fix" /tmp/commits.txt | sed "s/^/- /" || true)
+          MAINTENANCE=$(grep -Ev "^feat|^fix|^chore|^ci:|^build:|^style:" /tmp/commits.txt | sed "s/^/- /" || true)
+
+          {
+            echo "changelog<<CHANGELOG_EOF"
+            if [ -n "${FEATURES}" ]; then
+              printf "## 🚀 Features\n%s\n\n" "${FEATURES}"
+            fi
+            if [ -n "${FIXES}" ]; then
+              printf "## 🐛 Bug Fixes\n%s\n\n" "${FIXES}"
+            fi
+            if [ -n "${MAINTENANCE}" ]; then
+              printf "## 🧰 Maintenance\n%s\n\n" "${MAINTENANCE}"
+            fi
+            echo "CHANGELOG_EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Create GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ steps.changelog.outputs.changelog }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" &>/dev/null; then
+            gh release edit "${GITHUB_REF_NAME}" --draft=false --notes "${NOTES}"
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes "${NOTES}" dist/*
+          fi
