@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -61,6 +62,8 @@ func testModel(t *testing.T) model {
 		loads: map[string]int{}, firstSeen: map[string]int{}, alerted: map[string]bool{}, hide: regexp.MustCompile(defaultHideNamespaces),
 		cfgPath: filepath.Join(t.TempDir(), "config.json"), width: 130, height: 30, showEvents: true, groupEvents: true}
 	m.search, m.paneSearch = textinput.New(), textinput.New()
+	// As if the spinner were already running, so commands under test are not batched with its tick.
+	m.spinning = true
 	m.clusters = map[string]clusterState{
 		"old": {loaded: true, version: "v1.35.9", issues: []issue{crash, cert, cordon}, events: []event{
 			{cluster: "old", namespace: "shop-prod", kind: "Pod", name: "web", reason: "BackOff", message: "restarting", count: 1},
@@ -509,6 +512,30 @@ func TestToolKeyReportsAMissingTool(t *testing.T) {
 	next, cmd = m.Update(press("K"))
 	if m = next.(model); cmd != nil || m.flash != "k9s is not installed" {
 		t.Errorf("-tool k9s without k9s: cmd %v, flash %q", cmd != nil, m.flash)
+	}
+}
+
+func TestSpinnerOnlyTicksWhileBusy(t *testing.T) {
+	m := testModel(t)
+	m.spin = spinner.New()
+	tick := m.spin.Tick()
+
+	m.pending, m.spinning = 0, true
+	next, cmd := m.Update(tick)
+	if m = next.(model); cmd != nil || m.spinning {
+		t.Fatal("an idle screen kept the spinner ticking")
+	}
+	if _, cmd = m.Update(tea.WindowSizeMsg{Width: 130, Height: 30}); cmd != nil {
+		t.Error("an unrelated message restarted the spinner while idle")
+	}
+
+	m.pending = 1
+	next, cmd = m.Update(tea.WindowSizeMsg{Width: 130, Height: 30})
+	if m = next.(model); cmd == nil || !m.spinning {
+		t.Fatal("work in progress did not start the spinner")
+	}
+	if _, cmd = m.Update(m.spin.Tick()); cmd == nil {
+		t.Error("the spinner stopped while a refresh was pending")
 	}
 }
 

@@ -144,6 +144,7 @@ type model struct {
 	cursor        int
 	selected      issue
 	spin          spinner.Model
+	spinning      bool
 	search        textinput.Model
 	flash         string
 	loading       bool
@@ -190,8 +191,11 @@ func (m model) tick() tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(func() tea.Msg { return startMsg{} }, m.tick(), m.spin.Tick)
+	return tea.Batch(func() tea.Msg { return startMsg{} }, m.tick())
 }
+
+// busy reports whether anything on screen is in progress and so shows the spinner.
+func (m model) busy() bool { return m.pending > 0 || m.loading || m.stream != nil }
 
 func (m model) hidden(namespace string) bool {
 	return namespace != "" && m.hide.MatchString(namespace)
@@ -700,7 +704,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	before := m.cursor
 	switch msg := msg.(type) {
 	case spinner.TickMsg:
-		m.spin, cmd = m.spin.Update(msg)
+		// The spinner stops ticking when nothing is in progress, so an idle screen is not redrawn.
+		if m.spinning = m.busy(); m.spinning {
+			m.spin, cmd = m.spin.Update(msg)
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.pane.SetWidth(m.width - 3)
@@ -744,6 +751,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		cmd = m.keyPress(msg)
+	}
+	if m.busy() && !m.spinning {
+		m.spinning = true
+		cmd = tea.Batch(cmd, m.spin.Tick)
 	}
 	issues := m.issues()
 	// A cursor resting on the first row stays there, so new errors sorting to the top are not scrolled away.

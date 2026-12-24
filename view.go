@@ -157,13 +157,19 @@ func age(d time.Duration) string {
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
-func newTable(width int, headers ...string) *table.Table {
-	t := table.New().Headers(headers...).Wrap(false).
+func newTable(headers ...string) *table.Table {
+	return table.New().Headers(headers...).Wrap(false).
 		BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).BorderColumn(false).BorderHeader(false)
-	if width > 0 {
-		t.Width(width)
+}
+
+// fitted renders a table at its natural width, and squeezes it only when that is wider than the space.
+// Given a width outright, the table would spread short columns across it.
+func fitted(t *table.Table, width int) string {
+	out := t.Render()
+	if width > 0 && lipgloss.Width(out) > width {
+		out = t.Width(width).Render()
 	}
-	return t
+	return out
 }
 
 func headerOr(style func(row, col int) lipgloss.Style) table.StyleFunc {
@@ -191,7 +197,7 @@ func (m model) summary(width int) string {
 	for _, state := range m.clusters {
 		newest = max(newest, minor(state.version))
 	}
-	t := newTable(width, "", "Cluster", "Ver", "Nodes", "Pods", "CPU", "Mem", "Churn", "Err", "Warn", "History")
+	t := newTable("", "Cluster", "Ver", "Nodes", "Pods", "CPU", "Mem", "Churn", "Err", "Warn", "History")
 	for i, cluster := range m.contexts {
 		state := m.clusters[cluster]
 		name := cluster
@@ -236,13 +242,13 @@ func (m model) summary(width int) string {
 				percent(st.cpu), percent(st.mem), churn(st), count(tally[sevErr], red), count(tally[sevWarn], yellow), trend)
 		}
 	}
-	return t.StyleFunc(headerOr(func(int, int) lipgloss.Style { return cell })).Render()
+	return fitted(t.StyleFunc(headerOr(func(int, int) lipgloss.Style { return cell })), width)
 }
 
 // issueTable renders issues[first:first+rows]; selected is an index into issues, or -1 for none.
 func (m model) issueTable(issues []issue, width, first, rows, selected int) string {
 	shown := issues[first:min(first+rows, len(issues))]
-	t := newTable(width, "", "Cluster", "Kind", "Namespace", "Name", "Problem")
+	t := newTable("", "Cluster", "Kind", "Namespace", "Name", "Problem")
 	for _, found := range shown {
 		marker := ""
 		if m.isNew(found) {
@@ -250,7 +256,7 @@ func (m model) issueTable(issues []issue, width, first, rows, selected int) stri
 		}
 		t.Row(marker, found.cluster, cmp.Or(shortKinds[found.kind], found.kind), found.namespace, found.name, found.problem)
 	}
-	return t.StyleFunc(headerOr(func(row, col int) lipgloss.Style {
+	return fitted(t.StyleFunc(headerOr(func(row, col int) lipgloss.Style {
 		style := sevStyle(shown[row].sev)
 		switch {
 		case m.isMuted(shown[row]):
@@ -259,7 +265,7 @@ func (m model) issueTable(issues []issue, width, first, rows, selected int) stri
 			style = accent.Bold(true)
 		}
 		return cell.Inherit(style).Reverse(first+row == selected)
-	})).Render()
+	})), width)
 }
 
 func (m model) clustersBox(width, height int) string {
@@ -350,17 +356,17 @@ func (m model) eventsBox(width, height int) string {
 	if m.groupEvents {
 		groups := groupEvents(events)
 		dimmed, total = 6, len(groups)
-		t = newTable(max(width-2, 0), "Age", "Cluster", "Namespace", "Kind", "Reason", "Objects", "×", "Message")
+		t = newTable("Age", "Cluster", "Namespace", "Kind", "Reason", "Objects", "×", "Message")
 		for _, g := range groups[:min(len(groups), rows)] {
 			t.Row(age(now.Sub(g.last)), g.cluster, g.namespace, g.kind, g.reason, fmt.Sprint(g.objects), fmt.Sprint(g.count), ansi.Truncate(g.message, 100, "…"))
 		}
 	} else {
-		t = newTable(max(width-2, 0), "Age", "Cluster", "Namespace", "Object", "Reason", "×", "Message")
+		t = newTable("Age", "Cluster", "Namespace", "Object", "Reason", "×", "Message")
 		for _, e := range events[:min(len(events), rows)] {
 			t.Row(age(now.Sub(e.last)), e.cluster, e.namespace, e.kind+"/"+e.name, e.reason, fmt.Sprint(e.count), ansi.Truncate(e.message, 100, "…"))
 		}
 	}
-	body := t.StyleFunc(headerOr(func(_, col int) lipgloss.Style {
+	body := fitted(t.StyleFunc(headerOr(func(_, col int) lipgloss.Style {
 		switch col {
 		case 0, dimmed:
 			return cell.Inherit(dim)
@@ -368,7 +374,7 @@ func (m model) eventsBox(width, height int) string {
 			return cell.Inherit(yellow)
 		}
 		return cell
-	})).Render()
+	})), max(width-2, 0))
 	var failed []string
 	for _, cluster := range m.shownClusters() {
 		if m.clusters[cluster].eventsErr != nil {
