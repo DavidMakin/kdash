@@ -20,6 +20,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"k8s.io/klog/v2"
 )
@@ -132,8 +133,9 @@ type model struct {
 	clusterNames  map[string]string
 	clusters      map[string]clusterState
 	history       map[string][]int
-	loads         map[string]int // successful loads per cluster
-	firstSeen     map[string]int // the load on which an issue, by seenKey, first appeared
+	loads         map[string]int  // successful loads per cluster
+	firstSeen     map[string]int  // the load on which an issue, by seenKey, first appeared
+	alerted       map[string]bool // objects, by muteKey, already seen with an error
 	pending       int
 	refreshes     int
 	interval      time.Duration
@@ -285,14 +287,17 @@ func (m *model) record(cluster string, state clusterState) tea.Cmd {
 	var fresh []issue
 	if state.err == nil {
 		m.loads[cluster]++
-		current := map[string]bool{}
+		current, objects := map[string]bool{}, map[string]bool{}
 		for _, i := range state.issues {
-			id := seenKey(i)
-			current[id] = true
+			id, object := seenKey(i), muteKey(i)
+			current[id], objects[object] = true, true
 			if _, seen := m.firstSeen[id]; !seen {
 				m.firstSeen[id] = m.loads[cluster]
+			}
+			if i.sev == sevErr && !m.alerted[object] {
+				m.alerted[object] = true
 				// What the first load finds was already there, so it is not news.
-				if m.loads[cluster] > 1 && i.sev == sevErr && !m.hidden(i.namespace) && !m.isMuted(i) {
+				if m.loads[cluster] > 1 && !m.hidden(i.namespace) && !m.isMuted(i) {
 					fresh = append(fresh, i)
 				}
 			}
@@ -300,6 +305,12 @@ func (m *model) record(cluster string, state clusterState) tea.Cmd {
 		for id := range m.firstSeen {
 			if strings.HasPrefix(id, cluster+"|") && !current[id] {
 				delete(m.firstSeen, id)
+			}
+		}
+		// An object stays alerted while it has any issue, so one flapping between warning and error notifies once.
+		for object := range m.alerted {
+			if strings.HasPrefix(object, cluster+"|") && !objects[object] {
+				delete(m.alerted, object)
 			}
 		}
 	}
@@ -380,7 +391,15 @@ func (m *model) copyCommand(i issue, view string) tea.Cmd {
 
 var (
 	installed = func(name string) bool { _, err := exec.LookPath(name); return err == nil }
-	openURL   = func(url string) error { return exec.Command("xdg-open", url).Start() }
+	openURL   = func(url string) error {
+		cmd := exec.Command("xdg-open", url)
+		err := cmd.Start()
+		if err == nil {
+			// Reaped in the background, or each link would leave a zombie.
+			go cmd.Wait()
+		}
+		return err
+	}
 )
 
 func (m *model) openDash0(i issue) {
@@ -777,7 +796,7 @@ func main() {
 		fail(1, "no kube contexts found: %v", err)
 	}
 	m := model{contexts: contexts, clusterNames: clusterNames, clusters: map[string]clusterState{}, history: map[string][]int{},
-		loads: map[string]int{}, firstSeen: map[string]int{}, interval: *interval, showEvents: true, groupEvents: true,
+		loads: map[string]int{}, firstSeen: map[string]int{}, alerted: map[string]bool{}, interval: *interval, showEvents: true, groupEvents: true,
 		cfgPath: configPath(), tool: *tool}
 	if m.cfg, err = loadConfig(m.cfgPath); err != nil {
 		fail(1, "%s is not valid: %v\nFix or remove it; kdash will not overwrite it.", m.cfgPath, err)
@@ -809,9 +828,10 @@ func main() {
 		}
 		wg.Wait()
 		m.updated = time.Now()
-		fmt.Println(m.clustersBox(0, 0))
-		fmt.Println(m.issuesBox(m.issues(), 0, 0, -1))
-		fmt.Println(m.eventsBox(0, 0))
+		// lipgloss drops the colour codes when the output is not a terminal.
+		lipgloss.Println(m.clustersBox(0, 0))
+		lipgloss.Println(m.issuesBox(m.issues(), 0, 0, -1))
+		lipgloss.Println(m.eventsBox(0, 0))
 		return
 	}
 	// Anything a credential helper or client-go's logger printed would land on top of the screen.

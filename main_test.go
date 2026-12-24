@@ -58,7 +58,7 @@ func testModel(t *testing.T) model {
 	t.Helper()
 	setTheme(themes[1])
 	m := model{contexts: []string{"old", "new"}, clusterNames: map[string]string{"old": "main"}, history: map[string][]int{},
-		loads: map[string]int{}, firstSeen: map[string]int{}, hide: regexp.MustCompile(defaultHideNamespaces),
+		loads: map[string]int{}, firstSeen: map[string]int{}, alerted: map[string]bool{}, hide: regexp.MustCompile(defaultHideNamespaces),
 		cfgPath: filepath.Join(t.TempDir(), "config.json"), width: 130, height: 30, showEvents: true, groupEvents: true}
 	m.search, m.paneSearch = textinput.New(), textinput.New()
 	m.clusters = map[string]clusterState{
@@ -261,6 +261,17 @@ func TestNotifyOnNewProdErrors(t *testing.T) {
 	}
 	if !m.isNew(worse) {
 		t.Error("the error is not marked new")
+	}
+	// A crash loop alternates between restarted (warning) and backing off (error); it is one piece of news.
+	os.Remove(log)
+	flapping := issue{sev: sevErr, cluster: "old", kind: "Pod", namespace: "shop-prod", name: "cart", problem: "CrashLoopBackOff"}
+	restarted := flapping
+	restarted.sev, restarted.problem = sevWarn, "restarted: Error (x4)"
+	for _, state := range [][]issue{{flapping}, {restarted}, {flapping}, {restarted}, {flapping}} {
+		m = deliver(m, clusterState{loaded: true, issues: append([]issue{crash, prodErr, cordon, worse}, state...)})
+	}
+	if got := strings.Count(sent(), "Pod shop-prod cart"); got != 1 {
+		t.Errorf("a flapping pod notified %d times, want 1", got)
 	}
 	os.Remove(log)
 	down := clusterState{loaded: true, err: errors.New("context deadline exceeded")}
