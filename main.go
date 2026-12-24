@@ -39,6 +39,11 @@ var loadLimit = 90 * time.Second
 // version is stamped by the release build.
 var version = "dev"
 
+const (
+	about      = "Read-only Kubernetes dashboard"
+	repository = "https://github.com/DavidMakin/kdash"
+)
+
 func bind(shown, does string, keys ...string) key.Binding {
 	return key.NewBinding(key.WithKeys(keys...), key.WithHelp(shown, does))
 }
@@ -64,7 +69,7 @@ var (
 	keyTheme       = bind("t", "theme", "t")
 	keyRefresh     = bind("r", "refresh", "r")
 	keyCopy        = bind("y", "copy kubectl command", "y")
-	keyDash0       = bind("o", "open in Dash0", "o")
+	keyPickTool    = bind("T", "choose k9s or sofka", "T")
 	keyTool        = bind("K", "open in k9s or sofka", "K")
 	keyFollow      = bind("f", "follow logs", "f")
 	keyNext        = bind("n", "next match", "n")
@@ -80,8 +85,8 @@ var (
 	keyClear   = bind("esc", "clear filter, then quit", "esc")
 	keyFind    = bind("/", "search", "/")
 	keyUnfind  = bind("esc", "clear search, then back", "esc")
-	listKeys   = []key.Binding{keyMove, keyOpen, keySearch, keyCluster, keyMute, keyHideTest, keyTool, keyDash0, keyHelp, keyQuit}
-	paneKeys   = []key.Binding{keyScroll, keyFind, keyFollow, keyTool, keyDash0, keyCopy, keyBack, keyHelp}
+	listKeys   = []key.Binding{keyMove, keyOpen, keySearch, keyCluster, keyMute, keyHideTest, keyTool, keyHelp, keyQuit}
+	paneKeys   = []key.Binding{keyScroll, keyFind, keyFollow, keyTool, keyCopy, keyBack, keyHelp}
 	menuKeys   = []key.Binding{keyMove, keyOpen, keyBack}
 	searchKeys = []key.Binding{keyOpen, keyUnfind}
 )
@@ -95,7 +100,7 @@ func allKeys() [][]key.Binding {
 		{keyUp, keyDown, keyPageUp, keyPageDown, keyTop, keyBottom, keyRefresh, keyHelp, keyQuit},
 		{keySearch, keyCluster, keyPrevCluster, keyErrorsOnly, keyMute, keyShowMuted, keyHideTest, keyClear},
 		append(pane, keyFollow, keyFind, keyNext, keyPrev, keyPan, keyUnfind),
-		{keyEvents, keyGroup, keyNotify, keyTheme, keyCopy, keyDash0, keyTool},
+		{keyEvents, keyGroup, keyNotify, keyTheme, keyCopy, keyTool, keyPickTool},
 	}
 }
 
@@ -130,7 +135,6 @@ type menu struct {
 
 type model struct {
 	contexts      []string
-	clusterNames  map[string]string
 	clusters      map[string]clusterState
 	history       map[string][]int
 	loads         map[string]int  // successful loads per cluster
@@ -382,6 +386,18 @@ func (m *model) openThemeMenu() {
 	}
 }
 
+func (m *model) openToolMenu() {
+	m.menu = &menu{kind: "tool", title: "tool for K", items: []string{"automatic: the first one installed"}, values: []string{""}}
+	for _, tool := range tools {
+		item := tool
+		if !installed(tool) {
+			item += " (not installed)"
+		}
+		m.menu.items, m.menu.values = append(m.menu.items, item), append(m.menu.values, tool)
+	}
+	m.menu.cursor = slices.Index(m.menu.values, m.cfg.Tool)
+}
+
 func (m *model) copyCommand(i issue, view string) tea.Cmd {
 	args := command(i, view)
 	if args == nil {
@@ -393,27 +409,7 @@ func (m *model) copyCommand(i issue, view string) tea.Cmd {
 	return tea.SetClipboard(text)
 }
 
-var (
-	installed = func(name string) bool { _, err := exec.LookPath(name); return err == nil }
-	openURL   = func(url string) error {
-		cmd := exec.Command("xdg-open", url)
-		err := cmd.Start()
-		if err == nil {
-			// Reaped in the background, or each link would leave a zombie.
-			go cmd.Wait()
-		}
-		return err
-	}
-)
-
-func (m *model) openDash0(i issue) {
-	link := dash0URL(cmp.Or(m.cfg.Dash0, defaultDash0), m.clusterNames[i.cluster], i)
-	if err := openURL(link); err != nil {
-		m.flash = "could not open Dash0: " + err.Error()
-		return
-	}
-	m.flash = "opened Dash0 logs for " + cmp.Or(i.target, i.name, i.cluster)
-}
+var installed = func(name string) bool { _, err := exec.LookPath(name); return err == nil }
 
 func (m *model) openTool(i issue) tea.Cmd {
 	tool, err := pickTool(cmp.Or(m.tool, m.cfg.Tool), installed)
@@ -542,10 +538,17 @@ func (m *model) menuKey(msg tea.KeyPressMsg) {
 		choice.cursor = (choice.cursor + 1) % len(choice.items)
 	case key.Matches(msg, keyOpen):
 		m.menu = nil
-		if choice.kind == "mute" {
+		switch choice.kind {
+		case "tool":
+			m.cfg.Tool = choice.values[choice.cursor]
+			m.flash = "K opens " + cmp.Or(m.cfg.Tool, "the first of "+strings.Join(tools, ", ")+" that is installed")
+			if m.tool != "" {
+				m.flash = "saved, but -tool " + m.tool + " takes precedence in this run"
+			}
+		case "mute":
 			m.cfg.Muted = addRule(m.cfg.Muted, choice.values[choice.cursor])
 			m.flash = "muted: " + choice.values[choice.cursor]
-		} else {
+		default:
 			m.cfg.Theme = choice.values[choice.cursor]
 		}
 		m.saveConfig()
@@ -578,8 +581,6 @@ func (m *model) paneKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.pane.HighlightPrevious()
 	case key.Matches(msg, keyCopy):
 		return m.copyCommand(*m.detail, m.view)
-	case key.Matches(msg, keyDash0):
-		m.openDash0(*m.detail)
 	case key.Matches(msg, keyTool):
 		return m.openTool(*m.detail)
 	case key.Matches(msg, keyFollow):
@@ -636,6 +637,8 @@ func (m *model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.groupEvents = !m.groupEvents
 	case key.Matches(msg, keyTheme):
 		m.openThemeMenu()
+	case key.Matches(msg, keyPickTool):
+		m.openToolMenu()
 	case key.Matches(msg, keyRefresh):
 		if m.pending == 0 {
 			return m.startRefresh()
@@ -666,8 +669,6 @@ func (m *model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.openMuteMenu(*selected)
 	case key.Matches(msg, keyCopy):
 		return m.copyCommand(*selected, views[0])
-	case key.Matches(msg, keyDash0):
-		m.openDash0(*selected)
 	case key.Matches(msg, keyTool):
 		return m.openTool(*selected)
 	}
@@ -777,6 +778,7 @@ func main() {
 	interval := flag.Duration("n", time.Minute, "refresh interval")
 	once := flag.Bool("once", false, "print the full report once and exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.BoolVar(showVersion, "v", false, "print the version and exit")
 	var names []string
 	for _, t := range themes {
 		names = append(names, t.name)
@@ -784,7 +786,7 @@ func main() {
 	themeFlag := flag.String("theme", "", "colour theme: "+strings.Join(names, ", ")+" (then env KDASH_THEME, then the saved choice)")
 	tool := flag.String("tool", "", "tool the K key opens: "+strings.Join(tools, " or ")+" (then the config, then the first one installed)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: kdash [-n 1m] [-once] [-theme NAME] [-tool NAME] [CONTEXT...]\ndefault: one context per cluster in the kubeconfig")
+		fmt.Fprintln(os.Stderr, "usage: kdash [-n 1m] [-once] [-theme NAME] [-tool NAME] [-version] [CONTEXT...]\ndefault: one context per cluster in the kubeconfig")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -799,18 +801,21 @@ func main() {
 		fail(2, "unknown tool %q, want one of: %s", *tool, strings.Join(tools, ", "))
 	}
 
-	contexts, clusterNames, err := kubeContexts()
+	contexts, err := kubeContexts()
 	if flag.NArg() > 0 {
 		contexts = flag.Args()
 	}
 	if len(contexts) == 0 {
 		fail(1, "no kube contexts found: %v", err)
 	}
-	m := model{contexts: contexts, clusterNames: clusterNames, clusters: map[string]clusterState{}, history: map[string][]int{},
+	m := model{contexts: contexts, clusters: map[string]clusterState{}, history: map[string][]int{},
 		loads: map[string]int{}, firstSeen: map[string]int{}, alerted: map[string]bool{}, interval: *interval, showEvents: true, groupEvents: true,
 		cfgPath: configPath(), tool: *tool}
 	if m.cfg, err = loadConfig(m.cfgPath); err != nil {
 		fail(1, "%s is not valid: %v\nFix or remove it; kdash will not overwrite it.", m.cfgPath, err)
+	}
+	if m.cfg.Tool != "" && !slices.Contains(tools, m.cfg.Tool) {
+		fail(1, "tool in %s is %q, want one of: %s", m.cfgPath, m.cfg.Tool, strings.Join(tools, ", "))
 	}
 	if m.hide, err = regexp.Compile(cmp.Or(m.cfg.HideNamespaces, defaultHideNamespaces)); err != nil {
 		fail(1, "hide_namespaces in %s is not a valid regular expression: %v", m.cfgPath, err)

@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -339,24 +340,17 @@ func load(cluster string, prev clusterState, slow bool) clusterState {
 	return state
 }
 
-// kubeContexts returns one context per cluster, the shortest-named, and each one's cluster name as AWS and Dash0 know it.
-func kubeContexts() (names []string, clusterNames map[string]string, err error) {
+// kubeContexts returns one context per cluster, the shortest-named.
+func kubeContexts() ([]string, error) {
 	cfg, err := clientcmd.NewDefaultClientConfigLoadingRules().Load()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	perCluster := map[string]string{}
-	clusterNames = map[string]string{}
 	for name, c := range cfg.Contexts {
 		if best, seen := perCluster[c.Cluster]; !seen || len(name) < len(best) || len(name) == len(best) && name < best {
 			perCluster[c.Cluster] = name
 		}
-		// An EKS cluster is listed by ARN; the part after the last slash is its name.
-		clusterNames[name] = c.Cluster[strings.LastIndex(c.Cluster, "/")+1:]
 	}
-	for _, name := range perCluster {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names, clusterNames, nil
+	return slices.Sorted(maps.Values(perCluster)), nil
 }

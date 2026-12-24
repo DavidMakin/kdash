@@ -58,7 +58,7 @@ var (
 func testModel(t *testing.T) model {
 	t.Helper()
 	setTheme(themes[1])
-	m := model{contexts: []string{"old", "new"}, clusterNames: map[string]string{"old": "main"}, history: map[string][]int{},
+	m := model{contexts: []string{"old", "new"}, history: map[string][]int{},
 		loads: map[string]int{}, firstSeen: map[string]int{}, alerted: map[string]bool{}, hide: regexp.MustCompile(defaultHideNamespaces),
 		cfgPath: filepath.Join(t.TempDir(), "config.json"), width: 130, height: 30, showEvents: true, groupEvents: true}
 	m.search, m.paneSearch = textinput.New(), textinput.New()
@@ -482,19 +482,63 @@ func TestStreamIsCapped(t *testing.T) {
 	}
 }
 
-func TestOpenDash0(t *testing.T) {
-	var opened string
-	old := openURL
-	openURL = func(link string) error { opened = link; return nil }
-	defer func() { openURL = old }()
+func TestToolMenu(t *testing.T) {
+	old := installed
+	defer func() { installed = old }()
+	installed = func(name string) bool { return name == "sofka" }
 	m := testModel(t)
-	m.cfg.Dash0 = "https://example.test/logs?dataset=default&org=o"
-	m = typed(t, m, "o")
-	if !strings.HasPrefix(opened, m.cfg.Dash0+"&from=now-1h") || !strings.Contains(opened, "shop-prod") || !strings.Contains(opened, "main") {
-		t.Errorf("opened %q", opened)
+
+	m = typed(t, m, "T")
+	if m.menu == nil || !reflect.DeepEqual(m.menu.values, []string{"", "k9s", "sofka"}) || m.menu.cursor != 0 {
+		t.Fatalf("tool menu: %+v", m.menu)
+	}
+	if !strings.Contains(m.menuBox(), "k9s (not installed)") {
+		t.Error("the menu does not say that k9s is missing")
+	}
+	m = typed(t, m, "down", "down", "esc")
+	if m.menu != nil || m.cfg.Tool != "" || saved(t, m).Tool != "" {
+		t.Errorf("esc changed the tool to %q", m.cfg.Tool)
+	}
+	m = typed(t, m, "T", "down", "enter")
+	if saved(t, m).Tool != "k9s" {
+		t.Fatalf("saved tool %q, want k9s", saved(t, m).Tool)
+	}
+	next, cmd := m.Update(press("K"))
+	if m = next.(model); cmd != nil || m.flash != "k9s is not installed" {
+		t.Errorf("K should use the chosen tool: cmd %v, flash %q", cmd != nil, m.flash)
+	}
+	m = typed(t, m, "T")
+	if m.menu.cursor != 1 {
+		t.Errorf("the menu should open on the saved choice, cursor %d", m.menu.cursor)
+	}
+	m = typed(t, m, "down", "enter")
+	if _, cmd = m.Update(press("K")); cmd == nil || saved(t, m).Tool != "sofka" {
+		t.Errorf("sofka chosen and installed: K should launch it; saved %q", saved(t, m).Tool)
+	}
+	m.tool = "k9s"
+	next, cmd = m.Update(press("K"))
+	if m = next.(model); cmd != nil || m.flash != "k9s is not installed" {
+		t.Errorf("-tool should win over the config: cmd %v, flash %q", cmd != nil, m.flash)
 	}
 }
 
+func TestDash0KeyIsGone(t *testing.T) {
+	m := testModel(t)
+	before := m
+	next, cmd := m.Update(press("o"))
+	if m = next.(model); cmd != nil || m.flash != "" || m.detail != before.detail || m.menu != nil {
+		t.Error("o still does something in the list")
+	}
+	m = openPane(t, m, "text")
+	next, cmd = m.Update(press("o"))
+	if m = next.(model); cmd != nil || m.flash != "" || m.detail == nil {
+		t.Error("o still does something in the pane")
+	}
+	m.width = 200
+	if out := m.helpBox(); strings.Contains(strings.ToLower(out), "dash0") || !strings.Contains(out, "choose k9s or sofka") {
+		t.Errorf("help overlay:\n%s", out)
+	}
+}
 func TestToolKeyReportsAMissingTool(t *testing.T) {
 	old := installed
 	defer func() { installed = old }()
@@ -562,9 +606,14 @@ func TestHelpShowsEveryKeyOnANarrowTerminal(t *testing.T) {
 		m.width = width
 		out := m.helpBox()
 		for _, want := range []string{"theme", "events panel", "group events", "copy kubectl command", "follow logs", "show muted", "mute",
-			"hide test namespaces", "notifications", "open in Dash0", "open in k9s or sofka", "next match", "search"} {
+			"hide test namespaces", "notifications", "choose k9s or sofka", "open in k9s or sofka", "next match", "search"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("width %d: help does not list %q", width, want)
+			}
+		}
+		for _, want := range []string{"about", "kdash " + version, about, repository} {
+			if !strings.Contains(out, want) {
+				t.Errorf("width %d: the about section lacks %q", width, want)
 			}
 		}
 		if got := lipgloss.Width(out); got > width {

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os/exec"
 	"slices"
 	"sort"
@@ -711,38 +710,4 @@ func pickTool(preferred string, installed func(string) bool) (string, error) {
 		return tools[i], nil
 	}
 	return "", fmt.Errorf("none of %s is installed", strings.Join(tools, ", "))
-}
-
-var dash0Keys = map[string]string{
-	"Pod": "k8s.pod.name", "Node": "k8s.node.name", "Deployment": "k8s.deployment.name", "StatefulSet": "k8s.statefulset.name",
-	"DaemonSet": "k8s.daemonset.name", "Job": "k8s.job.name", "CronJob": "k8s.cronjob.name",
-}
-
-// dash0URL links to the last hour of logs for an issue. clusterName is the cluster's name in Dash0, or empty when unknown.
-func dash0URL(base, clusterName string, i issue) string {
-	type filter struct {
-		Key      string `json:"key"`
-		Operator string `json:"operator"`
-		Value    string `json:"value"`
-	}
-	var filters []filter
-	add := func(key, value string) {
-		if key != "" && value != "" {
-			filters = append(filters, filter{key, "is", value})
-		}
-	}
-	add("k8s.cluster.name", clusterName)
-	add("k8s.namespace.name", i.namespace)
-	if i.kind == "Pod" {
-		// A grouped pod row is named after its owner, which is not a pod name.
-		add(dash0Keys[i.kind], i.target)
-	} else {
-		add(dash0Keys[i.kind], i.name)
-	}
-	raw, _ := json.Marshal(filters)
-	separator := "?"
-	if strings.Contains(base, "?") {
-		separator = "&"
-	}
-	return base + separator + "from=now-1h&to=now&filter=" + url.QueryEscape(string(raw))
 }

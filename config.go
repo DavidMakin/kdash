@@ -14,7 +14,6 @@ import (
 
 const (
 	defaultHideNamespaces = `(^|-)(test|dev|staging|sandbox)$`
-	defaultDash0          = "https://app.dash0.com/goto/logs?dataset=default"
 )
 
 type config struct {
@@ -25,7 +24,6 @@ type config struct {
 	HideNamespaces string `json:"hide_namespaces,omitempty"`
 	Notify         bool   `json:"notify,omitempty"`
 	Tool           string `json:"tool,omitempty"`
-	Dash0          string `json:"dash0,omitempty"`
 }
 
 func configPath() string {

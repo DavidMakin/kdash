@@ -480,6 +480,7 @@ func (m model) helpBox() string {
 		}
 		keys = strings.TrimSuffix(keys, "\n")
 	}
+	keys += "\n\n" + dim.Bold(true).Render("about") + "\n" + bold.Render("kdash "+version) + "\n" + about + "\n" + accent.Render(repository)
 	return box(label("keys"), "", "", label("any key closes"), " "+strings.ReplaceAll(keys, "\n", " \n ")+" ", 0, 0)
 }
 

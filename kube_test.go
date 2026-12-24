@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -420,43 +419,6 @@ func TestPickTool(t *testing.T) {
 	}
 }
 
-func TestDash0URL(t *testing.T) {
-	filters := func(link string) map[string]string {
-		t.Helper()
-		parsed, err := url.Parse(link)
-		if err != nil {
-			t.Fatal(err)
-		}
-		query := parsed.Query()
-		if query.Get("from") != "now-1h" || query.Get("to") != "now" || query.Get("dataset") != "default" {
-			t.Errorf("query lost a parameter: %s", link)
-		}
-		var list []struct{ Key, Operator, Value string }
-		if err := json.Unmarshal([]byte(query.Get("filter")), &list); err != nil {
-			t.Fatalf("filter is not JSON: %v in %s", err, link)
-		}
-		got := map[string]string{}
-		for _, f := range list {
-			got[f.Key] = f.Operator + " " + f.Value
-		}
-		return got
-	}
-	grouped := issue{cluster: "ctx", kind: "Pod", namespace: "prod", name: "web", target: "web-abc12-x"}
-	want := map[string]string{"k8s.cluster.name": "is main", "k8s.namespace.name": "is prod", "k8s.pod.name": "is web-abc12-x"}
-	if got := filters(dash0URL(defaultDash0, "main", grouped)); !reflect.DeepEqual(got, want) {
-		t.Errorf("pod: got %v, want %v", got, want)
-	}
-	deployment := issue{cluster: "ctx", kind: "Deployment", namespace: "prod", name: "web"}
-	want = map[string]string{"k8s.namespace.name": "is prod", "k8s.deployment.name": "is web"}
-	if got := filters(dash0URL("https://example.test/logs?dataset=default&org=o", "", deployment)); !reflect.DeepEqual(got, want) {
-		t.Errorf("deployment, cluster name unknown: got %v, want %v", got, want)
-	}
-	want = map[string]string{"k8s.cluster.name": "is main", "k8s.namespace.name": "is prod"}
-	if got := filters(dash0URL(defaultDash0, "main", issue{kind: "Certificate", namespace: "prod", name: "tls"})); !reflect.DeepEqual(got, want) {
-		t.Errorf("kind without a Dash0 attribute: got %v, want %v", got, want)
-	}
-}
-
 func TestLocate(t *testing.T) {
 	a := issue{cluster: "c", kind: "Node", name: "n1", problem: "DiskPressure"}
 	b := issue{cluster: "c", kind: "Node", name: "n1", problem: "cordoned"}
@@ -545,13 +507,20 @@ func TestConfigRoundTrip(t *testing.T) {
 	if got, err := loadConfig(path); err != nil || !reflect.DeepEqual(got, config{}) {
 		t.Errorf("missing file: got %+v, %v; want the zero config", got, err)
 	}
-	want := config{Theme: "nord", Muted: []string{"c|Pod|ns|web"}, HideTest: true, Notify: true, Tool: "sofka", Dash0: "https://example.test"}
+	want := config{Theme: "nord", Muted: []string{"c|Pod|ns|web"}, HideTest: true, Notify: true, Tool: "sofka"}
 	if err := want.save(path); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadConfig(path)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v; want %+v", got, err, want)
+	}
+	// A field from an older version is ignored, not an error.
+	if err := os.WriteFile(path, []byte(`{"theme":"nord","dash0":"https://example.test"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadConfig(path); err != nil || got.Theme != "nord" {
+		t.Errorf("config with a removed field: got %+v, %v", got, err)
 	}
 	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)

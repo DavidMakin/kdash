@@ -33,7 +33,7 @@ kdash -theme nord          # terminal, dracula, nord or gruvbox
 kdash -tool sofka          # what the K key opens: k9s or sofka
 kdash -once                # print the report once and exit
 kdash prod staging         # only the named contexts
-kdash -version
+kdash -version             # also --version and -v
 ```
 
 When several contexts point at the same cluster, kdash uses the one with the shortest name.
@@ -66,11 +66,11 @@ Press `?` in kdash for the same list.
 | `v` | group events, or list them one by one |
 | `N` | desktop notifications on or off |
 | `t` | theme menu: `↑` `↓` preview, `enter` keeps and saves, `esc` restores |
-| `o` | open the selection's logs in Dash0 |
 | `K` | open the selection's cluster and namespace in k9s or sofka; kdash resumes when it exits |
+| `T` | choose which of the two `K` opens |
 | `y` | copy the `kubectl` command for the selection |
 | `r` | refresh now |
-| `?` | all keys |
+| `?` | all keys, and the version |
 | `q` `ctrl+c` | quit; `esc` quits too once the filter is clear |
 
 In an open issue:
@@ -80,7 +80,7 @@ In an open issue:
 | `d` `l` `p` `e` | describe, logs, logs of the previous container run, events |
 | `f` | follow the logs: streams `kubectl logs -f` until you press `f` again or leave |
 | `/` | search the text; `n` `N` next and previous match; `esc` clears the search. Colour codes in logs are removed |
-| `o` `K` `y` | Dash0, k9s or sofka, copy the `kubectl` command |
+| `K` `y` | k9s or sofka, copy the `kubectl` command |
 | `↑` `↓` `j` `k` `pgup` `pgdn` `space` | scroll |
 | `←` `→` | pan long lines |
 | `esc` `q` `enter` `backspace` | back |
@@ -117,8 +117,7 @@ valid JSON rather than overwrite it.
 | `hide_test` | whether test namespaces are hidden (`P`) |
 | `hide_namespaces` | regular expression for a test namespace. Default `(^\|-)(test\|dev\|staging\|sandbox)$` |
 | `notify` | whether to send desktop notifications (`N`) |
-| `tool` | `k9s` or `sofka` for the `K` key. Default: the first one installed. `-tool` takes precedence |
-| `dash0` | base URL of the Dash0 logs page. Default `https://app.dash0.com/goto/logs?dataset=default`; add `&org=<id>` if you belong to several organisations |
+| `tool` | `k9s` or `sofka` for the `K` key, set with `T`. Default: the first one installed. `-tool` takes precedence |
 
 A mute rule is `cluster|kind|namespace|name`. Each field may be a shell glob, so rules you write by hand can be
 broader than the menu's:
@@ -157,6 +156,13 @@ While the helper fails it runs once per refresh. A cluster that does not answer 
 
 Opening an issue runs `kubectl describe`, `kubectl logs` or `kubectl events --for`. The `K` key starts k9s or
 sofka, which are separate tools with their own permissions.
+
+## About
+
+kdash is a single Go binary built on [Bubble Tea](https://github.com/charmbracelet/bubbletea) and
+[client-go](https://github.com/kubernetes/client-go). It reads clusters and never changes them.
+`kdash -version` and the `?` overlay show the version you are running. Releases are on the
+[releases page](https://github.com/DavidMakin/kdash/releases).
 
 ## Develop
 
